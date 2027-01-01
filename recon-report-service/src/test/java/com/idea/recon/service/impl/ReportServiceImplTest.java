@@ -8,7 +8,9 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.contains;
 import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 
 import java.time.LocalDate;
@@ -17,6 +19,9 @@ import java.util.Optional;
 
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.NullAndEmptySource;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.mockito.ArgumentCaptor;
 import org.mockito.InjectMocks;
 import org.mockito.Mock;
@@ -53,6 +58,51 @@ class ReportServiceImplTest {
 
 	@InjectMocks
 	private ReportServiceImpl reportService;
+
+	@Test
+	void duplicateReportForSameWeekIsRejectedBeforeSavingOrEmailing() {
+		RelationshipVerificationDTO relationship = RelationshipVerificationDTO.builder().byId(10).forId(20).build();
+		when(interServiceHttpClient.get(contains("/verify/contractor-to-trainee"), any(HttpEntity.class),
+				eq(RelationshipVerificationDTO.class))).thenReturn(ResponseEntity.ok(relationship));
+		when(reportRepository.contractorReportExist(10, 20, LocalDate.of(2026, 5, 4), LocalDate.of(2026, 5, 10)))
+				.thenReturn(true);
+		ReportDTO request = ReportDTO.builder().sentByEmail("c@example.com").sentForEmail("t@example.com")
+				.weekStartDate(LocalDate.of(2026, 5, 5)).weekEndDate(LocalDate.of(2026, 5, 8)).grade("A").build();
+
+		ReportException error = assertThrows(ReportException.class, () -> reportService.createReport(request, "jwt"));
+
+		assertEquals("Report.Contractor.DUPLICATE_REPORT", error.getMessage());
+		verify(reportRepository, never()).save(any(Report.class));
+		verify(interServiceHttpClient, never()).postWithoutRetry(any(), any(), any());
+	}
+
+	@ParameterizedTest
+	@NullAndEmptySource
+	@ValueSource(strings = {"   ", "\t\n"})
+	void rejectsBlankRetortsBeforeContactingOtherServices(String content) {
+		CreateRetortDTO reply = CreateRetortDTO.builder().content(content).build();
+		ReportException error = assertThrows(ReportException.class, () -> reportService.createTraineeRetort(reply, "jwt"));
+		assertEquals("Report.RETORT_CONTENT_REQUIRED", error.getMessage());
+		verifyNoInteractions(interServiceHttpClient, reportRepository, retortRepository);
+	}
+
+	@Test
+	void finalizingTwicePreservesTheOriginalTimestamp() throws Exception {
+		LocalDate monday = LocalDate.of(2026, 5, 4);
+		LocalDate sunday = monday.plusDays(6);
+		LocalDateTime timestamp = sunday.atTime(14, 30);
+		Report report = Report.builder().reportId(7).grade(Grade.A).weekStartDate(monday).weekEndDate(sunday)
+				.isFinalized(true).finalizedAt(timestamp).build();
+		when(interServiceHttpClient.get(contains("/verify/contractor-to-trainee"), any(HttpEntity.class),
+				eq(RelationshipVerificationDTO.class)))
+				.thenReturn(ResponseEntity.ok(RelationshipVerificationDTO.builder().byId(10).forId(20).build()));
+		when(reportRepository.getSpecificReport(10, 20, monday, sunday)).thenReturn(Optional.of(report));
+
+		ReportDTO result = reportService.finalizeReport("c@example.com", "t@example.com", "jwt", monday, sunday);
+
+		assertEquals(timestamp, result.getFinalizedAt());
+		verify(reportRepository, never()).save(any(Report.class));
+	}
 
 	@Test
 	void createReportDefaultsToDraftStateForContractorSubmission() throws Exception {

@@ -16,6 +16,15 @@ class FallbackControllerTest {
     private WebTestClient webTestClient;
 
     @Test
+    void coreRequestFallsBackWhenNoUserServiceIsRegistered() {
+        webTestClient.get()
+                .uri("/api/recon/core/user/profile")
+                .exchange()
+                .expectStatus().isOk()
+                .expectBody(String.class).isEqualTo("Fallback");
+    }
+
+    @Test
     void fallbackReturnsFallbackMessage() {
         webTestClient.get()
                 .uri("/fallback")
