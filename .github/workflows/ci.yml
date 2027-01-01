@@ -7,9 +7,9 @@ on:
   push:
     # feature/* matches feature/feature-name (one slash)
     # feature/** matches feature/feature-name/123 (multiple slashes)
-    branches: [ feature/**, dockerized ]
+    branches: [ feature/**, dockerized, main ]
   pull_request:
-    branches: [ dockerized ]
+    branches: [ dockerized, main ]
 
 jobs:
   build:
